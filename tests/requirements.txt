@@ -1,6 +1,6 @@
 conda-build
 conda-index
-conda-lock
+conda-lock >=4  # 2.x vendored poetry/lark imports sre_parse, removed in Python 3.15
 conda-forge::nvidia-virtual-packages
 conda-forge::pre-commit
 conda-forge::pytest-mock
