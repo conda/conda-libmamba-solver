@@ -14,7 +14,6 @@ conda/infrastructure:
   # [optional] to include repo in https://github.com/orgs/conda/projects/2
   - .github/workflows/issues.yml
   - .github/workflows/labels.yml
-  - .github/workflows/project.yml
 
   # [optional] stale bot workflows
   - .github/workflows/stale.yml
@@ -23,13 +22,12 @@ conda/infrastructure:
   # [optional] canary build workflow
   - src: templates/workflows/build.yml
     dst: .github/workflows/build.yml
-  # For noarch packages, add:
+    # For noarch packages, add:
     with:
       noarch: true
   # For repos whose test workflow is not named "Tests", add:
   #   with:
   #     tests_workflow: Test
-
   # [optional] general processes for the conda org
   - src: templates/HOW_WE_USE_GITHUB.md
     dst: HOW_WE_USE_GITHUB.md
@@ -72,7 +70,7 @@ conda/infrastructure:
     with:
       # canary_channel: https://anaconda.org/conda-canary
       placeholder: YY.MM.MICRO
-      # placeholder_x: YY.MM.x
+  # placeholder_x: YY.MM.x
   - src: templates/releases/rever.xsh
     dst: rever.xsh
   - src: templates/releases/TEMPLATE
