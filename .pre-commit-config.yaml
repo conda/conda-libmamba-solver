@@ -26,7 +26,7 @@ repos:
       # catch git merge/rebase problems
       - id: check-merge-conflict
   - repo: https://github.com/asottile/blacken-docs
-    rev: a4325452c78e8296e792485f8d447ead5d9f8f09  # frozen: 1.21.0
+    rev: 747ea8f09d32450954f378aa0ab083216822c379  # frozen: 1.21.0
     hooks:
       # auto format Python codes within docstrings
       - id: blacken-docs
