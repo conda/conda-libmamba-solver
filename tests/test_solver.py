@@ -756,15 +756,12 @@ def test_package_record_omits_missing_checksums(tmp_path: Path) -> None:
         platform="noarch",
         filename="example-1.0-0.conda",
         package_url="https://example.invalid/channel/noarch/example-1.0-0.conda",
-        md5="0123456789abcdef0123456789abcdef",
     )
-    assert pkg.sha256 == ""
     solver = Solver(prefix=tmp_path / "env", channels=[])
 
     record = solver._package_info_to_package_record(pkg, SimpleNamespace(repos=[]))
 
-    assert record.md5 == "0123456789abcdef0123456789abcdef"
-    assert record.get("sha256") is None
+    assert "md5" not in record.dump()
     assert "sha256" not in record.dump()
 
 
