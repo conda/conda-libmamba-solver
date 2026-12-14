@@ -198,7 +198,8 @@ class SolverInputState:
             "force_reinstall", force_reinstall
         )
         self._prune = prune
-        self._command = command
+        # conda passes the subcommand as typed, so ``upgrade`` arrives unaliased
+        self._command = "update" if command == "upgrade" else command
 
         # special cases
         self._do_not_remove = {p: MatchSpec(p) for p in self._DO_NOT_REMOVE_NAMES}
@@ -333,7 +334,7 @@ class SolverInputState:
     @property
     def is_updating(self) -> bool:
         """
-        True if the used subcommand was ``update``.
+        True if the used subcommand was ``update`` (or its ``upgrade`` alias).
         """
         return self._command == "update"
 
