@@ -15,6 +15,7 @@ import os
 import re
 import sys
 from collections import defaultdict
+from contextlib import nullcontext
 from functools import cache
 from inspect import stack
 from itertools import chain
@@ -63,6 +64,7 @@ from .state import SolverInputState, SolverOutputState
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
+    from contextlib import AbstractContextManager
 
     from boltons.setutils import IndexedSet
     from conda.auxlib import _Null
@@ -94,6 +96,9 @@ _JOB_TYPE_ORDER = (
 class LibMambaSolver(Solver):
     MAX_SOLVER_ATTEMPTS_CAP = 10
     _uses_ssc = False
+    # Set on the solve that `--update-deps` runs inside the outer solve, which
+    # already shows the progress and the outdated conda notice.
+    _nested = False
 
     @staticmethod
     @cache
@@ -178,7 +183,7 @@ class LibMambaSolver(Solver):
 
         channels = self._collect_channel_list(in_state)
         conda_build_channels = self._collect_channels_subdirs_from_conda_build(seen=set(channels))
-        with get_spinner(
+        with self._spinner(
             self._collect_all_metadata_spinner_message(channels, conda_build_channels),
         ):
             # only called here by c-l-s
@@ -190,7 +195,7 @@ class LibMambaSolver(Solver):
             )
             out_state.check_for_pin_conflicts(index)
 
-        with get_spinner(
+        with self._spinner(
             self._solving_loop_spinner_message(),
         ):
             # This function will copy and mutate `out_state`
@@ -201,9 +206,13 @@ class LibMambaSolver(Solver):
 
         # Check whether conda can be updated; this is normally done in .solve_for_diff()
         # but we are doing it now so we can reuse the index
-        self._notify_conda_outdated(None, index, solution)
+        if not self._nested:
+            self._notify_conda_outdated(None, index, solution)
 
         return solution
+
+    def _spinner(self, message: str) -> AbstractContextManager:
+        return nullcontext() if self._nested else get_spinner(message)
 
     # region Metadata collection
     ############################
