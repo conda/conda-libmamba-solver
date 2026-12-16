@@ -1,0 +1,38 @@
+# edit this in https://github.com/conda/infrastructure
+# template-files-set
+
+name: Prepare release notes
+
+on:
+  # template-files-if
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version to prepare (MAJOR.MINOR.PATCH).
+        required: true
+        type: string
+  # template-files-endif
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-slim
+    steps:
+      - name: Prepare Release Notes
+        uses: conda/actions/prepare-release@b7c0b60bd19b5f2b45d1c451cab97d3489f717eb # v26.12.1
+        with:
+          token: ${{ secrets.RELEASE_TOKEN }}
+          news-directory: 'news'
+          changelog-path: CHANGELOG.md
+          # template-files-if
+          version: ${{ inputs.version }}
+          # template-files-endif
+          release-branch-pattern: |
+            [0-9].*.x
+            [0-9][0-9].*.x
