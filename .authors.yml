@@ -10,6 +10,8 @@
   num_commits: 53
   first_commit: 2022-02-17 14:48:48
   github: jezdez
+  alternate_emails:
+  - 1610+jezdez@users.noreply.github.com
 - name: pre-commit-ci[bot]
   email: 66853113+pre-commit-ci[bot]@users.noreply.github.com
   num_commits: 131
