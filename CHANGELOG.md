@@ -13,6 +13,32 @@ Remember to update the hyperlinks at the bottom.
 
 [//]: # (current developments)
 
+## 26.12.0 (2026-12-16)
+
+### Bug fixes
+
+* Fall back to `repodata.json` when a channel does not provide the requested repodata file. (conda/conda#16664 via #1053)
+* Keep `build_number=0` in `MatchSpec` fields passed to libmamba instead of silently dropping the field. (#1117 via #1118).
+* Allow Python updates needed by requested packages while preserving Python's history constraints and keeping Python installed. (#1119 via #1120)
+
+### Other
+
+* Track offline solver and index benchmarks with Bencher instead of CodSpeed.
+* Add Python 3.14 and 3.15 support. (#1133 via #1142)
+* Pin `conda-lock` to 4 or newer in the test requirements. The 2.x builds vendor a lark that imports `sre_parse`, which Python 3.15 removed. (#1147 via #1149)
+
+### Contributors
+
+* @agriyakhetarpal
+* @conda-bot
+* @danyeaw
+* @dependabot[bot]
+* @jezdez
+* @kenodegard
+* @pre-commit-ci[bot]
+* @travishathaway
+
+
 ## 26.10.1 (2026-10-29)
 
 ### Bug fixes
