@@ -1,0 +1,29 @@
+# edit this in https://github.com/conda/infrastructure
+
+name: Prepare authors
+
+on:
+  # https://crontab.guru/#0_3_*_*_1
+  schedule:
+    - cron: '0 3 * * 1'
+
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    if: '!github.event.repository.fork'
+    runs-on: ubuntu-slim
+    steps:
+      - name: Prepare Authors
+        uses: conda/actions/prepare-authors@b7c0b60bd19b5f2b45d1c451cab97d3489f717eb # v26.12.1
+        with:
+          token: ${{ secrets.RELEASE_TOKEN }}
+          since: tag
+          base-branch: main
