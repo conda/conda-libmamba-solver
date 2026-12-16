@@ -75,3 +75,15 @@ conda/infrastructure:
     dst: rever.xsh
   - src: templates/releases/TEMPLATE
     dst: news/TEMPLATE
+
+  # [optional] news fragment validation on PRs
+  - src: templates/workflows/check-news.yml
+    dst: .github/workflows/check-news.yml
+  # [optional] aggregate news fragments into CHANGELOG on release branches
+  - src: templates/workflows/prepare-release.yml
+    dst: .github/workflows/prepare-release.yml
+    with:
+      on_demand: true
+  # [optional] keep .authors.yml current (weekly PR)
+  - src: templates/workflows/prepare-authors.yml
+    dst: .github/workflows/prepare-authors.yml
