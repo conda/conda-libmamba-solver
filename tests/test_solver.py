@@ -110,6 +110,12 @@ def test_conda_build_channel_discovery_preserves_lazy_index(
     assert [channel.base_url for channel in channels] == [second]
 
 
+def test_solver_declares_exclude_newer_support() -> None:
+    assert Solver.supports_exclude_newer_global is True
+    assert Solver.supports_exclude_newer_channel is True
+    assert Solver.supports_exclude_newer_package is True
+
+
 @pytest.mark.usefixtures("historical_python_subdir")
 def test_python_downgrade_reinstalls_noarch_packages(
     tmp_env: TmpEnvFixture,

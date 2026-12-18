@@ -73,8 +73,8 @@ from __future__ import annotations
 
 import logging
 import os
-from dataclasses import dataclass
-from functools import partial
+from dataclasses import dataclass, replace
+from functools import cached_property, partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -89,6 +89,7 @@ from conda.exceptions import UnavailableInvalidChannel
 from conda.models.channel import Channel
 from conda.models.match_spec import MatchSpec
 from conda.models.records import PackageRecord
+from conda.models.version import VersionOrder
 from libmambapy import MambaNativeException, Query
 from libmambapy.solver.libsolv import (
     Database,
@@ -107,13 +108,14 @@ from libmambapy.specs import (
     PackageInfo,
 )
 
-from .mamba_utils import logger_callback
+from .mamba_utils import logger_callback, mamba_version
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
     from typing import Any, Literal
 
     from conda.common.path import PathsType
+    from conda.core.exclude_newer import ExcludeNewerPolicy
     from conda.gateways.repodata import RepodataState
     from conda.gateways.shards import BuildRepodataSubset
     from conda.gateways.shards.typing import Shards as ShardBase
@@ -258,6 +260,7 @@ class LibMambaIndexHelper:
         in_state: SolverInputState | None = None,
         *,
         build_repodata_subset: BuildRepodataSubset | None = None,
+        exclude_newer_policy: ExcludeNewerPolicy | None = None,
     ):
         platform_less_channels: list[Channel] = []
         for channel in channels:
@@ -278,6 +281,14 @@ class LibMambaIndexHelper:
         self.in_state = in_state
         self._add_pip_as_python_dependency = context.add_pip_as_python_dependency
         self.build_repodata_subset = build_repodata_subset
+        if exclude_newer_policy is None:
+            from conda.core.exclude_newer import ExcludeNewerPolicy
+
+            exclude_newer_policy = ExcludeNewerPolicy()
+        self.exclude_newer_policy = exclude_newer_policy
+        self._use_python_exclude_newer_filter = (
+            self.exclude_newer_policy.active and self._exclude_newer_timestamp is None
+        )
         self.db = self._init_db()
 
         self.repos: list[_ChannelRepoInfo] = self._load_channels()
@@ -368,9 +379,24 @@ class LibMambaIndexHelper:
             home_dir=str(Path.home()),
             current_working_dir=os.getcwd(),
         )
-        db = Database(params)
+        db_kwargs = {}
+        if (exclude_newer_timestamp := self._exclude_newer_timestamp) is not None:
+            db_kwargs["exclude_newer_timestamp"] = exclude_newer_timestamp
+        db = Database(params, **db_kwargs)
         db.set_logger(logger_callback)
         return db
+
+    @cached_property
+    def _exclude_newer_timestamp(self) -> int | None:
+        """Return the resolved global cutoff as a Unix timestamp for libmambapy."""
+        if (
+            self.exclude_newer_policy.global_cutoff is None
+            or self.exclude_newer_policy.has_channel_overrides
+            or self.exclude_newer_policy.has_package_overrides
+            or VersionOrder(mamba_version()) < VersionOrder("2.9.0")
+        ):
+            return None
+        return int(self.exclude_newer_policy.global_cutoff)
 
     def _load_channels(
         self,
@@ -542,6 +568,9 @@ class LibMambaIndexHelper:
             # https://github.com/mamba-org/mamba/pull/2753#issuecomment-1739122830
             log.debug("Overriding truthy 'try_solv' as False on Windows for performance reasons.")
             try_solv = False
+        # libmamba does not apply the cutoff when loading a serialized repository.
+        if self._exclude_newer_timestamp is not None:
+            try_solv = False
         json_path = Path(json_path)
         solv_path = json_path.with_suffix(".solv")
         if state:
@@ -550,6 +579,13 @@ class LibMambaIndexHelper:
             repodata_origin = None
         channel = Channel(channel_url)
         channel_id = self._channel_to_id(channel)
+        if self._use_python_exclude_newer_filter:
+            return self._load_repo_info_from_filtered_json_path(
+                json_path,
+                channel_url,
+                channel_id,
+            )
+
         if try_solv and repodata_origin:
             try:
                 log.debug(
@@ -603,6 +639,94 @@ class LibMambaIndexHelper:
                 log.debug("Ignored SOLV writing error for %s", channel_id, exc_info=exc)
         return repo
 
+    def _load_repo_info_from_filtered_json_path(
+        self,
+        json_path: Path,
+        channel_url: str,
+        channel_id: str,
+    ) -> RepoInfo | None:
+        import json
+
+        try:
+            repodata = json.loads(json_path.read_text())
+        except FileNotFoundError:
+            if context.offline:
+                log.warning("Could not load repodata for %s.", channel_id)
+                return None
+            raise
+
+        # Like libmamba, take CEP-15's base_url as absolute when repodata sets one.
+        base_url = repodata.get("info", {}).get("base_url") or channel_url
+        base_url = f"{base_url.rstrip('/')}/"
+        file_policy = self._exclude_newer_file_policy(channel_url, base_url)
+        packages = []
+        for package_group in ("packages", "packages.conda"):
+            for filename, record in repodata.get(package_group, {}).items():
+                own_url = record.get("url")
+                package_url = own_url or f"{base_url}{filename}"
+                # A record's own URL may be on a host that a channel override names.
+                if not self._record_allowed(
+                    record, filename, channel_url, package_url, None if own_url else file_policy
+                ):
+                    continue
+                packages.append(
+                    _package_info_from_package_dict(
+                        record,
+                        filename,
+                        url=package_url,
+                        channel_id=channel_id,
+                        add_pip_as_python_dependency=self._add_pip_as_python_dependency,
+                    )
+                )
+
+        return self.db.add_repo_from_packages(
+            packages=packages,
+            name=channel_url,
+            add_pip_as_python_dependency=PipAsPythonDependency(
+                context.add_pip_as_python_dependency
+            ),
+        )
+
+    def _record_allowed(
+        self,
+        record: PackageRecordDict,
+        filename: str,
+        channel_url: str,
+        package_url: str,
+        file_policy: ExcludeNewerPolicy | None = None,
+    ) -> bool:
+        if file_policy is not None:
+            return file_policy.should_include(record)
+        return self.exclude_newer_policy.should_include(
+            {
+                **record,
+                "channel": channel_url,
+                "fn": record.get("fn") or filename,
+                "url": package_url,
+            }
+        )
+
+    def _exclude_newer_file_policy(
+        self, channel_url: str, base_url: str
+    ) -> ExcludeNewerPolicy | None:
+        """
+        Resolve the exclude-newer channel overrides once for a repodata file.
+
+        conda matches channel overrides by parsing a Channel from each record's
+        URL, which costs ~30us per record. Records downloaded from ``base_url``
+        all match the same plain selectors, so resolve those once and leave the
+        package overrides and timestamps to the per-record check. A URL glob can
+        match a single package URL, so it needs the full per-record check.
+        """
+        policy = self.exclude_newer_policy
+        if any(cutoff.selector.url_pattern for cutoff in policy.channel_cutoffs):
+            return None
+        return replace(
+            policy,
+            global_cutoff=policy._cutoff_for_record({"channel": channel_url, "url": base_url}),
+            channel_cutoffs=(),
+        )
+
     def _channel_to_id(self, channel: Channel):
         channel_id = channel.canonical_name
         if channel_id in context.custom_multichannels:
@@ -615,6 +739,10 @@ class LibMambaIndexHelper:
 
     def _load_installed(self, records: Iterable[PackageRecord]) -> _ChannelRepoInfo:
         packages = [self._package_info_from_package_record(record) for record in records]
+        # The native cutoff applies to every repository, including the installed one.
+        if self._exclude_newer_timestamp is not None:
+            for package in packages:
+                package.timestamp = 0
         repo = self.db.add_repo_from_packages(
             packages=packages,
             name="installed",
@@ -653,6 +781,9 @@ class LibMambaIndexHelper:
         structures.
         """
         repos = []
+        # Policy state is fixed for the whole load; don't re-evaluate it per record.
+        filter_records = self.exclude_newer_policy.active
+        native_cutoff = self._exclude_newer_timestamp
         for channel_url, shardlike in repodata_subset.items():
             # Channels are already expanded to per-subdir URLs by the caller.
             # Reconstruct Channel object to get channel_id for the solver.
@@ -660,16 +791,34 @@ class LibMambaIndexHelper:
             channel_id = self._channel_to_id(channel_object)
             # must be appropriate for string concatenation:
             base_url = shardlike.base_url
+            # Shard records always download from base_url, never from their own URL.
+            file_policy = (
+                self._exclude_newer_file_policy(channel_url, base_url) if filter_records else None
+            )
 
             packages = []
             for filename, record in shardlike.iter_records():
+                package_url = f"{base_url}{filename}"
+                # PackageInfo does not carry the preferred indexed timestamp.
+                if filter_records and not self._record_allowed(
+                    record, filename, channel_url, package_url, file_policy
+                ):
+                    continue
                 package = _package_info_from_package_dict(
                     record,
                     filename,
-                    url=f"{base_url}{filename}",
+                    url=package_url,
                     channel_id=channel_id,
                     add_pip_as_python_dependency=self._add_pip_as_python_dependency,
                 )
+                if native_cutoff is not None:
+                    # Clear only timestamps libmamba would exclude: it also uses them to
+                    # pick between builds, and conda copies them into repodata_record.json.
+                    seconds = package.timestamp
+                    if seconds > MAX_SECONDS_TIMESTAMP:  # libmamba's milliseconds rule
+                        seconds //= 1000
+                    if seconds > native_cutoff:
+                        package.timestamp = 0
                 packages.append(package)
 
             repo = self.db.add_repo_from_packages(

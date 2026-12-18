@@ -22,7 +22,7 @@ requirements:
     - hatch-vcs
   run:
     - python >=3.11
-    - conda >=26.7.1
+    - conda >=26.9.0
     - libmambapy >=2.3.2,!=2.6.2
     - boltons >=23.0.0
   run_constrained:
