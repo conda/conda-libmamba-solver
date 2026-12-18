@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 import pytest
 from conda.base.context import reset_context
 from conda.common.compat import on_win
-from conda.core.exclude_newer import ExcludeNewerPolicy
+from conda.core.exclude_newer import ExcludeNewerPolicy, _ChannelCutoff
 from conda.core.subdir_data import SubdirData
 from conda.exceptions import UnavailableInvalidChannel
 from conda.gateways.logging import initialize_logging
@@ -471,3 +471,192 @@ def test_exclude_newer_record_filter_honors_package_and_channel_overrides():
     assert allowed("numpy", "https://example.test/conda/linux-64", NOW - 2 * DAY)
     assert not allowed("scipy", "https://example.test/conda/linux-64", NOW - 2 * DAY)
     assert allowed("scipy", "https://other.example.test/conda/linux-64", NOW - 2 * DAY)
+
+
+def _exclude_newer_index(mocker: MockerFixture, policy: ExcludeNewerPolicy) -> LibMambaIndexHelper:
+    index = object.__new__(LibMambaIndexHelper)
+    index.exclude_newer_policy = policy
+    index._add_pip_as_python_dependency = False
+    index.db = mocker.Mock()
+    return index
+
+
+def _kept_filenames(index: LibMambaIndexHelper) -> set[str]:
+    packages = index.db.add_repo_from_packages.call_args.kwargs["packages"]
+    return {package.filename for package in packages}
+
+
+def _exclude_newer_record(name: str, age: float = 60, **extra) -> dict:
+    return {
+        "name": name,
+        "version": "1.0",
+        "build": "0",
+        "build_number": 0,
+        "depends": [],
+        "timestamp": int((NOW - age) * 1000),
+        **extra,
+    }
+
+
+def _load_filtered_json(
+    index: LibMambaIndexHelper, tmp_path: Path, channel_url: str, records: dict
+) -> set[str]:
+    json_path = tmp_path / "repodata.json"
+    json_path.write_text(json.dumps({"packages": records, "packages.conda": {}}))
+    index._load_repo_info_from_filtered_json_path(json_path, channel_url, "conda")
+    return _kept_filenames(index)
+
+
+def _load_shard(
+    mocker: MockerFixture,
+    index: LibMambaIndexHelper,
+    channel_url: str,
+    records: dict,
+    base_url: str | None = None,
+) -> set[str]:
+    shard = mocker.Mock(base_url=base_url or f"{channel_url}/")
+    shard.iter_records.return_value = tuple(records.items())
+    index._load_repo_info_from_repodata_dict({channel_url: shard})
+    return _kept_filenames(index)
+
+
+@pytest.mark.parametrize(
+    ("selector", "kept"),
+    [
+        ("https://example.test/conda/*/numpy-*", {"scipy", "remote"}),
+        ("https://files.example.test/packages", {"numpy", "scipy"}),
+        ("https://example.test/conda", set()),
+    ],
+    ids=("url-glob", "foreign-download-host", "channel"),
+)
+def test_exclude_newer_channel_selectors_match_package_urls(
+    mocker: MockerFixture,
+    tmp_path: Path,
+    selector: str,
+    kept: set[str],
+):
+    """URL globs and a package's own download URL select single packages."""
+    records = {f"{name}-1.0-0.tar.bz2": _exclude_newer_record(name) for name in ("numpy", "scipy")}
+    records["remote-1.0-0.tar.bz2"] = _exclude_newer_record(
+        "remote", url="https://files.example.test/packages/remote-1.0-0.tar.bz2"
+    )
+    policy = ExcludeNewerPolicy.from_values(
+        "", {}, channel_settings=({"channel": selector, "exclude_newer": "1d"},), now=NOW
+    )
+    index = _exclude_newer_index(mocker, policy)
+
+    kept_filenames = _load_filtered_json(
+        index, tmp_path, "https://example.test/conda/linux-64", records
+    )
+
+    assert kept_filenames == {f"{name}-1.0-0.tar.bz2" for name in kept}
+
+
+def test_exclude_newer_per_file_cutoff_keeps_per_record_results(
+    mocker: MockerFixture,
+    tmp_path: Path,
+):
+    channel_url = "https://example.test/conda/linux-64"
+    records = {
+        f"{name}-{days}-0.tar.bz2": _exclude_newer_record(name, days * DAY)
+        for name in ("numpy", "openssl", "scipy")
+        for days in (0, 2, 5, 10)
+    }
+    records["indexed-1.0-0.tar.bz2"] = _exclude_newer_record(
+        "indexed", indexed_timestamp=int((NOW - 10 * DAY) * 1000)
+    )
+    records["untimed-1.0-0.tar.bz2"] = {
+        key: value for key, value in _exclude_newer_record("untimed").items() if key != "timestamp"
+    }
+    records["remote-1.0-0.tar.bz2"] = _exclude_newer_record(
+        "remote", url="https://files.example.test/packages/remote-1.0-0.tar.bz2"
+    )
+    policy = ExcludeNewerPolicy.from_values(
+        "1d",
+        {"openssl": False, "numpy": "3d"},
+        channel_settings=(
+            {"channel": "https://example.test/conda", "exclude_newer": "7d"},
+            {"channel": "https://files.example.test/packages", "exclude_newer": False},
+        ),
+        now=NOW,
+    )
+    expected = {
+        filename
+        for filename, record in records.items()
+        if policy.should_include(
+            {
+                **record,
+                "channel": channel_url,
+                "fn": filename,
+                "url": record.get("url") or f"{channel_url}/{filename}",
+            }
+        )
+    }
+    assert set() < expected < set(records)
+    index = _exclude_newer_index(mocker, policy)
+
+    assert _load_filtered_json(index, tmp_path, channel_url, records) == expected
+
+
+@pytest.mark.parametrize("loader", ("json", "shard"))
+def test_exclude_newer_matches_plain_channel_selector_once_per_file(
+    mocker: MockerFixture,
+    tmp_path: Path,
+    loader: str,
+):
+    channel_url = "https://example.test/conda/linux-64"
+    records = {
+        f"{name}-1.0-0.tar.bz2": _exclude_newer_record(name) for name in ("numpy", "scipy", "zlib")
+    }
+    policy = ExcludeNewerPolicy.from_values(
+        "",
+        {},
+        channel_settings=({"channel": "https://example.test/conda", "exclude_newer": "1d"},),
+        now=NOW,
+    )
+    index = _exclude_newer_index(mocker, policy)
+    matches = mocker.spy(_ChannelCutoff, "matches")
+
+    if loader == "json":
+        kept = _load_filtered_json(index, tmp_path, channel_url, records)
+    else:
+        kept = _load_shard(mocker, index, channel_url, records)
+
+    assert kept == set()
+    assert matches.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("selector", "kept"),
+    [
+        ("https://files.example.test/packages", set()),
+        ("https://elsewhere.example.test/pkgs", {"numpy", "remote"}),
+    ],
+    ids=("package-base-url", "record-url"),
+)
+def test_exclude_newer_shard_selectors_match_download_location(
+    mocker: MockerFixture,
+    selector: str,
+    kept: set[str],
+):
+    """Shard records download from the shard base URL, not their own ``url``."""
+    records = {
+        "numpy-1.0-0.tar.bz2": _exclude_newer_record("numpy"),
+        "remote-1.0-0.tar.bz2": _exclude_newer_record(
+            "remote", url="https://elsewhere.example.test/pkgs/remote-1.0-0.tar.bz2"
+        ),
+    }
+    policy = ExcludeNewerPolicy.from_values(
+        "", {}, channel_settings=({"channel": selector, "exclude_newer": "1d"},), now=NOW
+    )
+    index = _exclude_newer_index(mocker, policy)
+
+    kept_filenames = _load_shard(
+        mocker,
+        index,
+        "https://example.test/conda/linux-64",
+        records,
+        base_url="https://files.example.test/packages/linux-64/",
+    )
+
+    assert kept_filenames == {f"{name}-1.0-0.tar.bz2" for name in kept}

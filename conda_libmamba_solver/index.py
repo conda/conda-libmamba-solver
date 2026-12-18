@@ -73,7 +73,7 @@ from __future__ import annotations
 
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property, partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -656,11 +656,16 @@ class LibMambaIndexHelper:
             raise
 
         base_url = f"{channel_url.rstrip('/')}/"
+        file_policy = self._exclude_newer_file_policy(channel_url, base_url)
         packages = []
         for package_group in ("packages", "packages.conda"):
             for filename, record in repodata.get(package_group, {}).items():
-                package_url = record.get("url") or f"{base_url}{filename}"
-                if not self._record_allowed(record, filename, channel_url, package_url):
+                own_url = record.get("url")
+                package_url = own_url or f"{base_url}{filename}"
+                # A record's own URL may be on a host that a channel override names.
+                if not self._record_allowed(
+                    record, filename, channel_url, package_url, None if own_url else file_policy
+                ):
                     continue
                 packages.append(
                     _package_info_from_package_dict(
@@ -686,7 +691,10 @@ class LibMambaIndexHelper:
         filename: str,
         channel_url: str,
         package_url: str,
+        file_policy: ExcludeNewerPolicy | None = None,
     ) -> bool:
+        if file_policy is not None:
+            return file_policy.should_include(record)
         return self.exclude_newer_policy.should_include(
             {
                 **record,
@@ -694,6 +702,27 @@ class LibMambaIndexHelper:
                 "fn": record.get("fn") or filename,
                 "url": package_url,
             }
+        )
+
+    def _exclude_newer_file_policy(
+        self, channel_url: str, base_url: str
+    ) -> ExcludeNewerPolicy | None:
+        """
+        Resolve the exclude-newer channel overrides once for a repodata file.
+
+        conda matches channel overrides by parsing a Channel from each record's
+        URL, which costs ~30us per record. Records downloaded from ``base_url``
+        all match the same plain selectors, so resolve those once and leave the
+        package overrides and timestamps to the per-record check. A URL glob can
+        match a single package URL, so it needs the full per-record check.
+        """
+        policy = self.exclude_newer_policy
+        if any(cutoff.selector.url_pattern for cutoff in policy.channel_cutoffs):
+            return None
+        return replace(
+            policy,
+            global_cutoff=policy._cutoff_for_record({"channel": channel_url, "url": base_url}),
+            channel_cutoffs=(),
         )
 
     def _channel_to_id(self, channel: Channel):
@@ -760,13 +789,17 @@ class LibMambaIndexHelper:
             channel_id = self._channel_to_id(channel_object)
             # must be appropriate for string concatenation:
             base_url = shardlike.base_url
+            # Shard records always download from base_url, never from their own URL.
+            file_policy = (
+                self._exclude_newer_file_policy(channel_url, base_url) if filter_records else None
+            )
 
             packages = []
             for filename, record in shardlike.iter_records():
                 package_url = f"{base_url}{filename}"
                 # PackageInfo does not carry the preferred indexed timestamp.
                 if filter_records and not self._record_allowed(
-                    record, filename, channel_url, package_url
+                    record, filename, channel_url, package_url, file_policy
                 ):
                     continue
                 package = _package_info_from_package_dict(
