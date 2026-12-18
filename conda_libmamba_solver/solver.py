@@ -833,8 +833,9 @@ class LibMambaSolver(Solver):
             fn=pkg.filename,  # NOTE: Different attribute name
             license=pkg.license,
             python_site_packages_path=getattr(pkg, "python_site_packages_path", "") or None,
-            md5=pkg.md5,
-            sha256=pkg.sha256,
+            # libmamba reports a missing checksum as ""
+            md5=pkg.md5 or None,
+            sha256=pkg.sha256 or None,
             track_features=pkg.track_features,
             depends=pkg.dependencies,  # NOTE: Different attribute name
             constrains=pkg.constrains,
