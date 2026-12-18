@@ -74,7 +74,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
-from functools import partial
+from functools import cached_property, partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -287,7 +287,7 @@ class LibMambaIndexHelper:
             exclude_newer_policy = ExcludeNewerPolicy()
         self.exclude_newer_policy = exclude_newer_policy
         self._use_python_exclude_newer_filter = (
-            self.exclude_newer_policy.active and self._exclude_newer_timestamp() is None
+            self.exclude_newer_policy.active and self._exclude_newer_timestamp is None
         )
         self.db = self._init_db()
 
@@ -380,12 +380,13 @@ class LibMambaIndexHelper:
             current_working_dir=os.getcwd(),
         )
         db_kwargs = {}
-        if (exclude_newer_timestamp := self._exclude_newer_timestamp()) is not None:
+        if (exclude_newer_timestamp := self._exclude_newer_timestamp) is not None:
             db_kwargs["exclude_newer_timestamp"] = exclude_newer_timestamp
         db = Database(params, **db_kwargs)
         db.set_logger(logger_callback)
         return db
 
+    @cached_property
     def _exclude_newer_timestamp(self) -> int | None:
         """Return the resolved global cutoff as a Unix timestamp for libmambapy."""
         if (
@@ -568,7 +569,7 @@ class LibMambaIndexHelper:
             log.debug("Overriding truthy 'try_solv' as False on Windows for performance reasons.")
             try_solv = False
         # libmamba does not apply the cutoff when loading a serialized repository.
-        if self._exclude_newer_timestamp() is not None:
+        if self._exclude_newer_timestamp is not None:
             try_solv = False
         json_path = Path(json_path)
         solv_path = json_path.with_suffix(".solv")
@@ -708,7 +709,7 @@ class LibMambaIndexHelper:
     def _load_installed(self, records: Iterable[PackageRecord]) -> _ChannelRepoInfo:
         packages = [self._package_info_from_package_record(record) for record in records]
         # The native cutoff applies to every repository, including the installed one.
-        if self._exclude_newer_timestamp() is not None:
+        if self._exclude_newer_timestamp is not None:
             for package in packages:
                 package.timestamp = 0
         repo = self.db.add_repo_from_packages(
@@ -749,6 +750,9 @@ class LibMambaIndexHelper:
         structures.
         """
         repos = []
+        # Policy state is fixed for the whole load; don't re-evaluate it per record.
+        filter_records = self.exclude_newer_policy.active
+        native_cutoff = self._exclude_newer_timestamp is not None
         for channel_url, shardlike in repodata_subset.items():
             # Channels are already expanded to per-subdir URLs by the caller.
             # Reconstruct Channel object to get channel_id for the solver.
@@ -761,7 +765,7 @@ class LibMambaIndexHelper:
             for filename, record in shardlike.iter_records():
                 package_url = f"{base_url}{filename}"
                 # PackageInfo does not carry the preferred indexed timestamp.
-                if self.exclude_newer_policy.active and not self._record_allowed(
+                if filter_records and not self._record_allowed(
                     record, filename, channel_url, package_url
                 ):
                     continue
@@ -772,7 +776,7 @@ class LibMambaIndexHelper:
                     channel_id=channel_id,
                     add_pip_as_python_dependency=self._add_pip_as_python_dependency,
                 )
-                if self._exclude_newer_timestamp() is not None:
+                if native_cutoff:
                     package.timestamp = 0
                 packages.append(package)
 

@@ -353,7 +353,7 @@ def test_exclude_newer_timestamp_unset():
     index = object.__new__(LibMambaIndexHelper)
     index.exclude_newer_policy = ExcludeNewerPolicy()
 
-    assert index._exclude_newer_timestamp() is None
+    assert index._exclude_newer_timestamp is None
 
 
 def test_exclude_newer_timestamp_uses_libmambapy_2_9():
@@ -362,7 +362,7 @@ def test_exclude_newer_timestamp_uses_libmambapy_2_9():
     index.subdirs = ("noarch",)
     index.exclude_newer_policy = ExcludeNewerPolicy(global_cutoff=1234.56)
 
-    assert index._exclude_newer_timestamp() == 1234
+    assert index._exclude_newer_timestamp == 1234
     index._init_db()
 
 
@@ -373,7 +373,7 @@ def test_exclude_newer_timestamp_falls_back_before_libmambapy_2_9(
     index.exclude_newer_policy = ExcludeNewerPolicy(global_cutoff=1234.56)
     mocker.patch("conda_libmamba_solver.index.mamba_version", return_value="2.8.1")
 
-    assert index._exclude_newer_timestamp() is None
+    assert index._exclude_newer_timestamp is None
 
 
 def test_exclude_newer_timestamp_is_disabled_for_policy_overrides():
@@ -385,7 +385,7 @@ def test_exclude_newer_timestamp_is_disabled_for_policy_overrides():
         now=NOW,
     )
 
-    assert index._exclude_newer_timestamp() is None
+    assert index._exclude_newer_timestamp is None
 
 
 def test_native_exclude_newer_skips_solv_cache(
