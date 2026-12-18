@@ -518,10 +518,16 @@ def _exclude_newer_record(name: str, age: float = 60, **extra) -> dict:
 
 
 def _load_filtered_json(
-    index: LibMambaIndexHelper, tmp_path: Path, channel_url: str, records: dict
+    index: LibMambaIndexHelper,
+    tmp_path: Path,
+    channel_url: str,
+    records: dict,
+    info: dict | None = None,
 ) -> set[str]:
     json_path = tmp_path / "repodata.json"
-    json_path.write_text(json.dumps({"packages": records, "packages.conda": {}}))
+    json_path.write_text(
+        json.dumps({"info": info or {}, "packages": records, "packages.conda": {}})
+    )
     index._load_repo_info_from_filtered_json_path(json_path, channel_url, "conda")
     return _kept_filenames(index)
 
@@ -537,6 +543,54 @@ def _load_shard(
     shard.iter_records.return_value = tuple(records.items())
     index._load_repo_info_from_repodata_dict({channel_url: shard})
     return _kept_filenames(index)
+
+
+@pytest.mark.parametrize(
+    "base_url", ("https://files.example.test/pkgs/", "https://files.example.test/pkgs")
+)
+def test_exclude_newer_json_fallback_downloads_from_repodata_base_url(
+    mocker: MockerFixture,
+    tmp_path: Path,
+    base_url: str,
+):
+    """Like libmamba, the Python fallback honors the CEP-15 ``info.base_url``."""
+    index = _exclude_newer_index(mocker, ExcludeNewerPolicy.from_values("1d", {}, now=NOW))
+
+    _load_filtered_json(
+        index,
+        tmp_path,
+        "https://example.test/conda/linux-64",
+        {"numpy-1.0-0.tar.bz2": _exclude_newer_record("numpy", 2 * DAY)},
+        info={"base_url": base_url},
+    )
+
+    packages = index.db.add_repo_from_packages.call_args.kwargs["packages"]
+    assert [package.package_url for package in packages] == [
+        "https://files.example.test/pkgs/numpy-1.0-0.tar.bz2"
+    ]
+
+
+def test_exclude_newer_channel_selectors_match_repodata_base_url(
+    mocker: MockerFixture,
+    tmp_path: Path,
+):
+    policy = ExcludeNewerPolicy.from_values(
+        "",
+        {},
+        channel_settings=({"channel": "https://files.example.test/pkgs", "exclude_newer": "1d"},),
+        now=NOW,
+    )
+    index = _exclude_newer_index(mocker, policy)
+
+    kept = _load_filtered_json(
+        index,
+        tmp_path,
+        "https://example.test/conda/linux-64",
+        {"numpy-1.0-0.tar.bz2": _exclude_newer_record("numpy")},
+        info={"base_url": "https://files.example.test/pkgs/"},
+    )
+
+    assert kept == set()
 
 
 @pytest.mark.parametrize(

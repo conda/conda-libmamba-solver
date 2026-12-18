@@ -655,7 +655,9 @@ class LibMambaIndexHelper:
                 return None
             raise
 
-        base_url = f"{channel_url.rstrip('/')}/"
+        # Like libmamba, take CEP-15's base_url as absolute when repodata sets one.
+        base_url = repodata.get("info", {}).get("base_url") or channel_url
+        base_url = f"{base_url.rstrip('/')}/"
         file_policy = self._exclude_newer_file_policy(channel_url, base_url)
         packages = []
         for package_group in ("packages", "packages.conda"):
