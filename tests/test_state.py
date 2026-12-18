@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import pytest
 from conda.base.constants import UpdateModifier
-from conda.cli.conda_argparse import generate_parser
 from conda.models.match_spec import MatchSpec
 from conda.models.records import PackageRecord, PrefixRecord
 from libmambapy.solver import Request
@@ -131,10 +130,10 @@ def test_update_all_emits_python_pin_and_update(tmp_path):
 
 @pytest.mark.parametrize("subcommand", ["update", "upgrade"])
 def test_update_disallows_downgrades(tmp_path, subcommand):
-    # conda passes the spelling the user typed (args.cmd) to the solver
-    args = generate_parser().parse_args([subcommand, "--all"])
-    in_state = SolverInputState(tmp_path, command=args.cmd)
-    solver = LibMambaSolver(tmp_path, channels=("defaults",), command=args.cmd)
+    # Older conda releases pass the user-typed spelling (args.cmd) to the solver;
+    # newer ones pass the canonical "update" (conda/conda#17097).
+    in_state = SolverInputState(tmp_path, command=subcommand)
+    solver = LibMambaSolver(tmp_path, channels=("defaults",), command=subcommand)
 
     assert not solver._solver_flags(in_state).allow_downgrade
 

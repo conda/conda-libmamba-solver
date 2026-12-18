@@ -198,7 +198,7 @@ class SolverInputState:
             "force_reinstall", force_reinstall
         )
         self._prune = prune
-        # conda passes the subcommand as typed, so ``upgrade`` arrives unaliased
+        # older conda releases pass the subcommand as typed, so ``upgrade`` arrives unaliased
         self._command = "update" if command == "upgrade" else command
 
         # special cases
