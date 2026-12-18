@@ -163,7 +163,8 @@ class LibMambaSolver(Solver):
         force_remove: bool | _Null = NULL,
         should_retry_solve: bool = False,
     ) -> IndexedSet[PackageRecord]:
-        self._log_info()
+        if not self._nested:
+            self._log_info()
         in_state = SolverInputState(
             prefix=self.prefix,
             requested=self.specs_to_add or self.specs_to_remove,

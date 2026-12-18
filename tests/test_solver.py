@@ -1397,7 +1397,9 @@ def test_unsatisfiable_empty_prefix_solves_once(
     assert spy.call_count == 1
 
 
-def test_update_deps_reports_progress_once(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+def test_update_deps_reports_progress_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture, mocker: MockerFixture
+) -> None:
     channel = tmp_path / "channel"
     packages = {
         f"{name}-1.0-0.tar.bz2": {
@@ -1418,11 +1420,17 @@ def test_update_deps_reports_progress_once(tmp_path: Path, capsys: pytest.Captur
     prefix = tmp_path / "env"
     (prefix / "conda-meta").mkdir(parents=True)
 
+    solve_spy = mocker.spy(Solver, "solve_final_state")
+    notify_spy = mocker.spy(Solver, "_notify_conda_outdated")
+    log_spy = mocker.spy(Solver, "_log_info")
     solver = Solver(prefix, channels=(channel.as_uri(),), specs_to_add=("app",))
     records = solver.solve_final_state(update_modifier=UpdateModifier.UPDATE_DEPS)
 
     assert {record.name for record in records} == {"app", "dep"}
     # The recursive --update-deps solve runs inside this one without its own output.
+    assert solve_spy.call_count == 2
+    assert notify_spy.call_count == 1
+    assert log_spy.call_count == 1
     out = capsys.readouterr().out
     assert out.count("Collecting package metadata") == 1
     assert out.count("Solving environment") == 1
