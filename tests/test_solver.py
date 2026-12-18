@@ -745,7 +745,8 @@ def test_package_urls_preserve_encoded_credentials(
     assert parsed.password == password
 
 
-def test_package_record_omits_missing_checksums(tmp_path: Path) -> None:
+@pytest.mark.parametrize("md5, sha256", [("", ""), ("a" * 32, "b" * 64)])
+def test_package_record_checksums(tmp_path: Path, md5: str, sha256: str) -> None:
     """libmamba reports a missing checksum as "", which must not end up in the record."""
     pkg = PackageInfo(
         name="example",
@@ -756,13 +757,15 @@ def test_package_record_omits_missing_checksums(tmp_path: Path) -> None:
         platform="noarch",
         filename="example-1.0-0.conda",
         package_url="https://example.invalid/channel/noarch/example-1.0-0.conda",
+        md5=md5,
+        sha256=sha256,
     )
     solver = Solver(prefix=tmp_path / "env", channels=[])
 
     record = solver._package_info_to_package_record(pkg, SimpleNamespace(repos=[]))
 
-    assert "md5" not in record.dump()
-    assert "sha256" not in record.dump()
+    assert record.dump().get("md5") == (md5 or None)
+    assert record.dump().get("sha256") == (sha256 or None)
 
 
 def test_urls_are_percent_decoded(tmp_path: Path) -> None:
