@@ -448,6 +448,25 @@ def test_native_exclude_newer_uses_indexed_timestamp_for_shards(mocker: MockerFi
     assert package.timestamp == 0
 
 
+def test_native_exclude_newer_keeps_shard_timestamps_within_cutoff(mocker: MockerFixture):
+    # libmamba breaks ties between equal builds by timestamp, and conda copies the
+    # solver's timestamp into repodata_record.json, so only clear it where needed.
+    mocker.patch("conda_libmamba_solver.index.mamba_version", return_value="2.9.0")
+    index = _exclude_newer_index(mocker, ExcludeNewerPolicy(global_cutoff=NOW - DAY))
+    records = {
+        "built-1.0-0.conda": _exclude_newer_record("built", 2 * DAY),
+        "indexed-1.0-0.conda": _exclude_newer_record(
+            "indexed", 60, indexed_timestamp=int((NOW - 2 * DAY) * 1000)
+        ),
+    }
+
+    _load_shard(mocker, index, "https://example.test/conda/noarch", records)
+
+    packages = index.db.add_repo_from_packages.call_args.kwargs["packages"]
+    timestamps = {package.name: package.timestamp for package in packages}
+    assert timestamps == {"built": int((NOW - 2 * DAY) * 1000), "indexed": 0}
+
+
 def test_exclude_newer_record_filter_honors_package_and_channel_overrides():
     index = object.__new__(LibMambaIndexHelper)
     index.exclude_newer_policy = ExcludeNewerPolicy.from_values(

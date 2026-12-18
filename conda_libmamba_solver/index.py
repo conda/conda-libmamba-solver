@@ -781,7 +781,7 @@ class LibMambaIndexHelper:
         repos = []
         # Policy state is fixed for the whole load; don't re-evaluate it per record.
         filter_records = self.exclude_newer_policy.active
-        native_cutoff = self._exclude_newer_timestamp is not None
+        native_cutoff = self._exclude_newer_timestamp
         for channel_url, shardlike in repodata_subset.items():
             # Channels are already expanded to per-subdir URLs by the caller.
             # Reconstruct Channel object to get channel_id for the solver.
@@ -809,8 +809,14 @@ class LibMambaIndexHelper:
                     channel_id=channel_id,
                     add_pip_as_python_dependency=self._add_pip_as_python_dependency,
                 )
-                if native_cutoff:
-                    package.timestamp = 0
+                if native_cutoff is not None:
+                    # Clear only timestamps libmamba would exclude: it also uses them to
+                    # pick between builds, and conda copies them into repodata_record.json.
+                    seconds = package.timestamp
+                    if seconds > MAX_SECONDS_TIMESTAMP:  # libmamba's milliseconds rule
+                        seconds //= 1000
+                    if seconds > native_cutoff:
+                        package.timestamp = 0
                 packages.append(package)
 
             repo = self.db.add_repo_from_packages(
