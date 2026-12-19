@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
+from conda.base.constants import UpdateModifier
 from conda.base.context import context, reset_context
 from conda.common.compat import on_linux, on_mac, on_win
 from conda.common.url import urlparse
@@ -27,6 +28,7 @@ from conda.exceptions import (
     UnsatisfiableError,
 )
 from conda.models.channel import Channel
+from conda.models.match_spec import MatchSpec
 from conda.models.records import PackageRecord
 from conda.testing.integration import package_is_installed
 from conda_build.exceptions import DependencyNeedsBuildingError
@@ -1390,6 +1392,97 @@ def test_parse_problems_reports_all_missing_packages() -> None:
     parsed = Solver._parse_problems(FakeUnsolvable(), db=None)
 
     assert set(parsed["not_found"]) == {"package-one", "package-two", "package-three"}
+
+
+@pytest.mark.parametrize(
+    "spec,expected",
+    [
+        (["dep", ">=1.0,<2"], "dep[version='>=1.0,<2']"),
+        (["dep", "=1.2", "*"], "dep=1.2"),
+        ("dep-1.0-b3", "dep==1.0=b3"),
+        (["dep", '>=1.0,<2[build_number=">=2"],'], "dep[version='>=1.0,<2',build_number='>=2']"),
+        (["dep", "1.0", 'b3[build_number=">=2"]'], "dep[version=1.0,build=b3,build_number='>=2']"),
+    ],
+)
+def test_matchspec_from_error_str(spec: str | list[str], expected: str) -> None:
+    """
+    https://github.com/conda/conda-libmamba-solver/issues/1165
+
+    libsolv prints bracket fields inside the last word of a spec.
+    """
+    assert Solver._matchspec_from_error_str(spec) == MatchSpec(expected)
+
+
+def test_install_dependency_with_bracket_field(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    """
+    The solve has to change an installed package, so libsolv reports a problem that
+    prints the bracket dependency of ``top``. Parsing that problem must not crash.
+    """
+    monkeypatch.setenv("CONDA_PKGS_DIRS", str(tmp_path / "pkgs"))
+    monkeypatch.setenv("CONDA_REPODATA_USE_SHARDS", "0")
+    reset_context()
+    installed = {
+        "name": "libsqlite",
+        "version": "1.0",
+        "build": "c",
+        "build_number": 0,
+        "constrains": ["icu <0.0a0"],
+    }
+    records = [
+        installed,
+        {"name": "libsqlite", "version": "1.0", "build": "n", "build_number": 1},
+        {"name": "icu", "version": "79.1", "build": "0", "build_number": 0},
+        {
+            "name": "top",
+            "version": "1.0",
+            "build": "0",
+            "build_number": 0,
+            "depends": ['dep >=1.0,<2[build_number=">=2"]'],
+        },
+        *(
+            {
+                "name": "dep",
+                "version": "1.0",
+                "build": f"b{n}",
+                "build_number": n,
+                "depends": ["icu >=79.1,<80"],
+            }
+            for n in range(4)
+        ),
+    ]
+    channel = _write_channel(tmp_path / "channel", records)
+    conda_meta = tmp_path / "env" / "conda-meta"
+    conda_meta.mkdir(parents=True)
+    (conda_meta / "history").touch()
+    (conda_meta / "libsqlite-1.0-c.json").write_text(
+        json.dumps(
+            {
+                **installed,
+                "depends": [],
+                "subdir": context.subdir,
+                "channel": channel,
+                "url": f"{channel}/{context.subdir}/libsqlite-1.0-c.conda",
+                "md5": "0" * 32,
+                "sha256": "0" * 64,
+                "files": [],
+                "paths_data": {"paths_version": 1, "paths": []},
+                "requested_spec": "libsqlite",
+            }
+        )
+    )
+    solver = Solver(
+        prefix=tmp_path / "env",
+        channels=[channel],
+        subdirs=(context.subdir, "noarch"),
+        specs_to_add=["top"],
+        command="install",
+    )
+    # conda install tries a frozen solve first
+    records = solver.solve_final_state(update_modifier=UpdateModifier.FREEZE_INSTALLED)
+    solved = {r.name: r for r in records}
+
+    assert solved["dep"].build_number == 3
+    assert solved["libsqlite"].build == "n"
 
 
 @pytest.mark.parametrize("max_attempts", [None, "1", "2", "5"])
