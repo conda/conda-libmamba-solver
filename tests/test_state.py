@@ -128,6 +128,16 @@ def test_update_all_emits_python_pin_and_update(tmp_path):
     )
 
 
+@pytest.mark.parametrize("subcommand", ["update", "upgrade"])
+def test_update_disallows_downgrades(tmp_path, subcommand):
+    # Older conda releases pass the user-typed spelling (args.cmd) to the solver;
+    # newer ones pass the canonical "update" (conda/conda#17097).
+    in_state = SolverInputState(tmp_path, command=subcommand)
+    solver = LibMambaSolver(tmp_path, channels=("defaults",), command=subcommand)
+
+    assert not solver._solver_flags(in_state).allow_downgrade
+
+
 def test_explicit_python_request_skips_major_minor_pin(tmp_path):
     """Explicit python on the CLI must not get the implicit X.Y.* pin."""
     in_state = SolverInputState(
