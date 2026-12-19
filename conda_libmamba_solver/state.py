@@ -758,25 +758,26 @@ class SolverOutputState:
                 specs_to_add = list(new_specs.values())
                 specs_to_remove = ()
 
-            with context._override("quiet", False):
-                # Create a new solver instance to perform a 2nd solve with deps added We do it
-                # like this to avoid overwriting state accidentally. Instead, we will import
-                # the needed state bits manually.
-                records = solver.__class__(
-                    prefix=solver.prefix,
-                    channels=solver.channels,
-                    subdirs=solver.subdirs,
-                    specs_to_add=specs_to_add,
-                    specs_to_remove=specs_to_remove,
-                    command="recursive_call_for_update_deps",
-                ).solve_final_state(
-                    update_modifier=UpdateModifier.UPDATE_SPECS,  # avoid recursion!
-                    deps_modifier=sis._deps_modifier,
-                    ignore_pinned=sis.ignore_pinned,
-                    force_remove=sis.force_remove,
-                    prune=sis.prune,
-                )
-                records = {record.name: record for record in records}
+            # Create a new solver instance to perform a 2nd solve with deps added We do it
+            # like this to avoid overwriting state accidentally. Instead, we will import
+            # the needed state bits manually.
+            nested_solver = solver.__class__(
+                prefix=solver.prefix,
+                channels=solver.channels,
+                subdirs=solver.subdirs,
+                specs_to_add=specs_to_add,
+                specs_to_remove=specs_to_remove,
+                command="recursive_call_for_update_deps",
+            )
+            nested_solver._nested = True
+            records = nested_solver.solve_final_state(
+                update_modifier=UpdateModifier.UPDATE_SPECS,  # avoid recursion!
+                deps_modifier=sis._deps_modifier,
+                ignore_pinned=sis.ignore_pinned,
+                force_remove=sis.force_remove,
+                prune=sis.prune,
+            )
+            records = {record.name: record for record in records}
 
             self.records.clear()
             self.records.update(records)
