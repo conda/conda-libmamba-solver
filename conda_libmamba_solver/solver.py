@@ -1119,14 +1119,19 @@ class LibMambaSolver(Solver):
                 name, version, build = spec.rsplit("-", 2)
                 return MatchSpec(name=name, version=version, build=build)
             else:
-                kwargs = {"name": spec[0].rstrip(",")}
-                if len(spec) >= 2 and spec[1] != "=*":
-                    if spec[1].startswith("==") or not spec[1].startswith("="):
-                        kwargs["version"] = spec[1].rstrip(",")
+                words = [word.rstrip(",") for word in spec]
+                # libsolv keeps bracket fields in the last word: dep >=1.0,<2[build_number=">=2"]
+                words[-1], _, brackets = words[-1].partition("[")
+                kwargs = {"name": words[0]}
+                if len(words) >= 2 and words[1] != "=*":
+                    if words[1].startswith("==") or not words[1].startswith("="):
+                        kwargs["version"] = words[1]
                     else:
-                        kwargs["version"] = spec[1][1:].rstrip(",") + ".*"
-                if len(spec) == 3 and spec[2] != "*":
-                    kwargs["build"] = spec[2].rstrip(",")
+                        kwargs["version"] = words[1][1:] + ".*"
+                if len(words) == 3 and words[2] != "*":
+                    kwargs["build"] = words[2]
+                if brackets:
+                    return MatchSpec(f"{words[0]}[{brackets}", **kwargs)
                 return MatchSpec(**kwargs)
         except Exception as exc:
             raise ValueError(f"Could not parse spec: {spec}") from exc
