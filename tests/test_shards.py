@@ -10,23 +10,32 @@ it.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
+import msgpack
+import pytest
 from conda._private.shards.shards import ShardLike
+from conda._private.zstd import compress
 from conda.base.context import reset_context
 from conda.gateways.logging import initialize_logging
+from conda.gateways.shards import build_repodata_subset
 from conda.models.channel import Channel
 
 from conda_libmamba_solver.index import LibMambaIndexHelper
+from conda_libmamba_solver.solver import LibMambaSolver
 from conda_libmamba_solver.state import SolverInputState
 
 if TYPE_CHECKING:
     import os
 
+    from conda.testing.fixtures import HttpTestServerFixture
     from pytest import MonkeyPatch
+    from pytest_mock import MockerFixture
 
 
 initialize_logging()
@@ -154,3 +163,63 @@ def test_libmamba_index_helper_falls_back_when_build_repodata_subset_returns_non
 
     # The index should still have been created successfully via fallback
     assert libmamba_index.db.repo_count() >= 1
+
+
+@pytest.mark.parametrize("blocked", [False, True], ids=["available", "blocked"])
+def test_notify_conda_outdated_with_shards(
+    http_test_server: HttpTestServerFixture,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    mocker: MockerFixture,
+    capsys: pytest.CaptureFixture,
+    blocked: bool,
+) -> None:
+    """
+    The solve doesn't need conda, but the outdated conda check does. Its dependencies stay
+    unloaded, and a channel that doesn't serve conda's shard must not break the solve.
+    """
+    noarch = http_test_server.directory / "noarch"
+    noarch.mkdir()
+    digests = {}
+    for name, depends in (("app", []), ("conda", ["dependency"]), ("dependency", [])):
+        record = {
+            "name": name,
+            "version": "99.0.0",
+            "build": "0",
+            "build_number": 0,
+            "depends": depends,
+            "subdir": "noarch",
+        }
+        shard = compress(msgpack.packb({"packages.conda": {f"{name}-99.0.0-0.conda": record}}))
+        digests[name] = hashlib.sha256(shard).digest()
+        if not (blocked and name == "conda"):
+            (noarch / f"{digests[name].hex()}.msgpack.zst").write_bytes(shard)
+    shards_index = {
+        "info": {"subdir": "noarch", "base_url": "", "shards_base_url": ""},
+        "version": 1,
+        "shards": digests,
+    }
+    (noarch / "repodata_shards.msgpack.zst").write_bytes(compress(msgpack.packb(shards_index)))
+
+    current_conda = SimpleNamespace(channel=Channel(http_test_server.url))
+    monkeypatch.setattr(
+        "conda_libmamba_solver.solver.PrefixData",
+        lambda _: SimpleNamespace(get={"conda": current_conda}.get, is_frozen=lambda: False),
+    )
+    monkeypatch.setenv("CONDA_NOTIFY_OUTDATED_CONDA", "true")
+    monkeypatch.setenv("CONDA_QUIET", "false")
+    monkeypatch.setenv("CONDA_PKGS_DIRS", str(tmp_path / "pkgs"))
+    reset_context()
+
+    notify_spy = mocker.spy(LibMambaSolver, "_notify_conda_outdated")
+    solver = LibMambaSolver(
+        tmp_path / "env",
+        channels=[http_test_server.url],
+        specs_to_add=("app",),
+        build_repodata_subset=build_repodata_subset,
+    )
+
+    assert [record.name for record in solver.solve_final_state()] == ["app"]
+    assert ("latest version: 99.0.0" in capsys.readouterr().err) is not blocked
+    index = notify_spy.call_args.args[2]
+    assert not index.search("dependency")

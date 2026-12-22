@@ -78,6 +78,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from conda import CondaError
 from conda.base.constants import KNOWN_SUBDIRS, REPODATA_FN, ChannelPriority
 from conda.base.context import context
 from conda.common.compat import on_win
@@ -86,6 +87,7 @@ from conda.common.url import path_to_url, remove_auth, split_anaconda_token
 from conda.core.package_cache_data import PackageCacheData
 from conda.core.subdir_data import SubdirData
 from conda.exceptions import UnavailableInvalidChannel
+from conda.gateways.shards import RepodataSubset
 from conda.models.channel import Channel
 from conda.models.match_spec import MatchSpec
 from conda.models.records import PackageRecord
@@ -407,6 +409,13 @@ class LibMambaIndexHelper:
         channel_data = self.build_repodata_subset(root_packages, urls_to_channel)
         if channel_data is None:
             return  # caller should fall back to repodata.json
+
+        if context.notify_outdated_conda and not context.quiet:
+            # The outdated conda check searches this index, even if the solve doesn't need conda
+            try:
+                RepodataSubset(channel_data.values(), depth=0).reachable(["conda"])
+            except (CondaError, OSError):  # OSError includes requests' errors and timeouts
+                log.debug("Could not load conda for the outdated conda check", exc_info=True)
 
         channel_repo_infos = self._load_repo_info_from_repodata_dict(channel_data)
 
