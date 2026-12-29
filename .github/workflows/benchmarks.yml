@@ -32,7 +32,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Report benchmarks
-        uses: conda/actions/bencher@7413c959e861b1a2f3912dcfc7a20cfa9a71aa54
+        uses: conda/actions/bencher@7b7522653ba4562a1b87a8613c9bcc902ccf27c6 # v26.12.4
         with:
           project: conda-libmamba-solver
           api-key: ${{ secrets.BENCHER_API_KEY }}
