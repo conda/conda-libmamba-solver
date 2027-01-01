@@ -409,6 +409,7 @@ def test_use_cache_works_offline_fresh_install_keep(tmp_path):
     env["HOME"] = str(tmp_path)  # ignore ~/.condarc
     args = (
         "update",
+        "--solver=libmamba",
         "-p",
         tmp_path / "miniforge",
         "--all",
